@@ -119,8 +119,43 @@ export async function getLeaderboard() {
     .map((entry, index) => ({ ...entry, rank: index + 1 }));
 }
 
-export async function suggestWorkouts(_userEmail: string) {
-  return Workout.find().limit(1).lean();
+export async function suggestWorkouts(userEmail: string) {
+  const user = await User.findOne({ email: userEmail }).lean();
+  if (!user) throw httpError('User not found', 404);
+
+  const [workouts, recentActivities] = await Promise.all([
+    Workout.find().lean(),
+    Activity.find({ user: user._id }).sort({ occurredAt: -1 }).limit(5).lean(),
+  ]);
+  if (workouts.length === 0) return [];
+
+  const focusByActivityType: Record<string, string> = {
+    run: 'endurance',
+    cycle: 'endurance',
+    cycling: 'endurance',
+    walk: 'endurance',
+    strength: 'strength',
+  };
+  const recentFocus = recentActivities
+    .map((activity) => ({
+      focus: focusByActivityType[activity.type.toLowerCase()] ?? activity.type.toLowerCase(),
+      type: activity.type,
+    }))
+    .find((activity) =>
+      workouts.some((workout) => workout.focus.toLowerCase() === activity.focus)
+    );
+  const goalFocus = workouts.find(
+    (workout) => workout.focus.toLowerCase() === user.fitnessGoal.toLowerCase(),
+  )?.focus;
+  const selectedFocus = recentFocus?.focus ?? goalFocus;
+  if (!selectedFocus) return [];
+
+  const reason = recentFocus
+    ? `Recommended based on your recent ${recentFocus.type} activity.`
+    : `Recommended to support your ${user.fitnessGoal} goal.`;
+  return workouts
+    .filter((workout) => workout.focus.toLowerCase() === selectedFocus)
+    .map((workout) => ({ ...workout, reason }));
 }
 
 export { User };
