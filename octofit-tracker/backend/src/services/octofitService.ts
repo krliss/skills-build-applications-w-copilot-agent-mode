@@ -55,12 +55,68 @@ export async function listTeams() {
   return Team.find().lean();
 }
 
-export async function createTeam(_input: unknown) {
-  throw Object.assign(new Error('Team validation is not implemented yet'), { status: 501 });
+export async function createTeam(input: unknown) {
+  const teamInput = (input ?? {}) as {
+    name?: unknown;
+    mascot?: unknown;
+    members?: unknown;
+  };
+
+  if (typeof teamInput.name !== 'string' || teamInput.name.trim().length === 0) {
+    throw httpError('A team name is required', 400);
+  }
+
+  const members = teamInput.members ?? [];
+  if (!Array.isArray(members)) {
+    throw httpError('Team members must be an array', 400);
+  }
+
+  const memberIds = members.map((member) => {
+    if (typeof member !== 'string' || !mongoose.isValidObjectId(member)) {
+      throw httpError('A valid member ID is required', 400);
+    }
+    return member;
+  });
+
+  if (memberIds.length > 0) {
+    const existingMembers = await User.find({ _id: { $in: memberIds } }).select('_id').lean();
+    if (existingMembers.length !== memberIds.length) {
+      throw httpError('One or more team members were not found', 400);
+    }
+  }
+
+  return Team.create({
+    name: teamInput.name.trim(),
+    mascot: typeof teamInput.mascot === 'string' ? teamInput.mascot : '',
+    members: memberIds,
+  });
 }
 
 export async function getLeaderboard() {
-  return [];
+  const totals = await Activity.aggregate<{ _id: mongoose.Types.ObjectId; totalPoints: number }>([
+    {
+      $group: {
+        _id: '$team',
+        totalPoints: { $sum: '$points' },
+      },
+    },
+  ]);
+  const teamIds = totals.map((entry) => entry._id);
+  const teams = await Team.find({ _id: { $in: teamIds } }).lean();
+  const teamNames = new Map(
+    teams.map((team) => [team._id.toString(), team.name]),
+  );
+
+  return totals
+    .map((entry) => ({
+      teamName: teamNames.get(entry._id.toString()) ?? 'Unknown team',
+      totalPoints: entry.totalPoints,
+    }))
+    .sort((left, right) =>
+      right.totalPoints - left.totalPoints
+      || left.teamName.localeCompare(right.teamName)
+    )
+    .map((entry, index) => ({ ...entry, rank: index + 1 }));
 }
 
 export async function suggestWorkouts(_userEmail: string) {
